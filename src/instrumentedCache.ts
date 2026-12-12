@@ -1,5 +1,57 @@
 import { cacheSize } from "./metrics.ts";
-import { LruCache } from "jsr:@std/cache";
+
+export class LruCache<K, V> {
+    private readonly maxSize: number;
+    private readonly entries = new Map<K, V>();
+
+    constructor(maxSize: number) {
+        if (!Number.isInteger(maxSize) || maxSize < 0) {
+            throw new RangeError(`maxSize must be a non-negative integer, got ${maxSize}`);
+        }
+        this.maxSize = maxSize;
+    }
+
+    get size(): number {
+        return this.entries.size;
+    }
+
+    has(key: K): boolean {
+        return this.entries.has(key);
+    }
+
+    get(key: K): V | undefined {
+        if (!this.entries.has(key)) {
+            return undefined;
+        }
+        const value = this.entries.get(key)!;
+        this.entries.delete(key);
+        this.entries.set(key, value);
+        return value;
+    }
+
+    set(key: K, value: V): this {
+        if (this.maxSize === 0) {
+            return this;
+        }
+        if (this.entries.has(key)) {
+            this.entries.delete(key);
+        }
+        this.entries.set(key, value);
+        while (this.entries.size > this.maxSize) {
+            const oldestKey = this.entries.keys().next().value as K;
+            this.entries.delete(oldestKey);
+        }
+        return this;
+    }
+
+    delete(key: K): boolean {
+        return this.entries.delete(key);
+    }
+
+    clear(): void {
+        this.entries.clear();
+    }
+}
 
 export class InstrumentedLRU<T> extends LruCache<string, T> {
     constructor(private cacheName: string, maxSize: number) {

@@ -1,5 +1,6 @@
 import { Counter, Gauge, Registry } from "../src/prometheus.ts";
-import { sanitizeLabelValue } from "../src/metrics.ts";
+import { cacheSize, sanitizeLabelValue } from "../src/metrics.ts";
+import { InstrumentedLRU } from "../src/instrumentedCache.ts";
 import { PlayerScript } from "../src/player.ts";
 
 function assert(condition: unknown, msg: string): asserts condition {
@@ -142,4 +143,26 @@ Deno.test("sanitizeLabelValue collapses whitespace/newlines and truncates", () =
     assertEquals(sanitizeLabelValue("  foo\nbar\t\tbaz  "), "foo bar baz");
     assertEquals(sanitizeLabelValue("   "), "unknown");
     assertEquals(sanitizeLabelValue("a".repeat(200), 50).length, 50);
+});
+
+Deno.test("InstrumentedLRU evicts least recently used entry and tracks size gauge", () => {
+    const cache = new InstrumentedLRU<number>("test_lru", 2);
+    cache.set("a", 1);
+    cache.set("b", 2);
+    assertEquals(cache.get("a"), 1); // refreshes "a" as most recently used
+    cache.set("c", 3); // should evict "b"
+
+    assertEquals(cache.get("b"), undefined);
+    assertEquals(cache.get("a"), 1);
+    assertEquals(cache.get("c"), 3);
+    assertEquals(cache.size, 2);
+    assertEquals(cacheSize.labels({ cache_name: "test_lru" }).value(), 2);
+
+    cache.remove("a");
+    assertEquals(cache.size, 1);
+    assertEquals(cacheSize.labels({ cache_name: "test_lru" }).value(), 1);
+
+    cache.clear();
+    assertEquals(cache.size, 0);
+    assertEquals(cacheSize.labels({ cache_name: "test_lru" }).value(), 0);
 });
