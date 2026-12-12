@@ -1,3 +1,12 @@
+import assert from "node:assert/strict";
+import { spawn, type ChildProcess } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import process from "node:process";
+import { test } from "node:test";
+
 const API_TOKEN = "integration-test-token";
 const PLAYER_ID = "abcd1234";
 const PLAYER_URL = `https://www.youtube.com/s/player/${PLAYER_ID}/player_ias.vflset/en_US/base.js`;
@@ -31,45 +40,59 @@ const SYNTHETIC_PLAYER_SCRIPT = `(function() {
 }).call(this);
 `;
 
-function assert(condition: unknown, msg: string): asserts condition {
-    if (!condition) {
-        throw new Error(`Assertion failed: ${msg}`);
-    }
-}
-
-function assertEquals<T>(actual: T, expected: T, msg?: string): void {
-    if (actual !== expected) {
-        throw new Error(`${msg ? msg + ": " : ""}expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
-    }
-}
-
 async function sha256Hex(input: string): Promise<string> {
     const hashBuffer = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
     return Array.from(new Uint8Array(hashBuffer)).map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function getFreePort(): number {
-    const listener = Deno.listen({ hostname: "127.0.0.1", port: 0 });
-    const { port } = listener.addr as Deno.NetAddr;
-    listener.close();
-    return port;
+function getFreePort(): Promise<number> {
+    return new Promise((resolve, reject) => {
+        const server = createServer();
+        server.unref();
+        server.on("error", reject);
+        server.listen(0, "127.0.0.1", () => {
+            const addr = server.address() as AddressInfo;
+            server.close((err) => {
+                if (err) reject(err);
+                else resolve(addr.port);
+            });
+        });
+    });
+}
+
+function resolveDenoDir(): string | undefined {
+    const explicit = process.env.DENO_DIR;
+    if (explicit) return explicit;
+    const xdgCache = process.env.XDG_CACHE_HOME;
+    if (xdgCache) return join(xdgCache, "deno");
+    const home = process.env.HOME ?? process.env.USERPROFILE;
+    if (home) return join(home, ".cache", "deno");
+    return undefined;
 }
 
 async function waitForServer(
     baseUrl: string,
-    child: Deno.ChildProcess,
+    child: ChildProcess,
+    stderrChunks: string[],
     timeoutMs = 15_000,
 ): Promise<void> {
-    const exitState: { status: Deno.CommandStatus | null } = { status: null };
-    child.status.then((status) => {
-        exitState.status = status;
-    }).catch(() => {});
+    const exitState: { code: number | null; signal: string | null; exited: boolean } = {
+        code: null,
+        signal: null,
+        exited: false,
+    };
+    child.once("exit", (code, signal) => {
+        exitState.code = code;
+        exitState.signal = signal;
+        exitState.exited = true;
+    });
 
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-        if (exitState.status !== null) {
-            const stderr = await new Response(child.stderr).text().catch(() => "");
-            throw new Error(`Server exited early with code ${exitState.status.code}:\n${stderr}`);
+        if (exitState.exited) {
+            throw new Error(
+                `Server exited early (code=${exitState.code}, signal=${exitState.signal}):\n${stderrChunks.join("")}`,
+            );
         }
         try {
             const res = await fetch(`${baseUrl}/metrics`);
@@ -83,30 +106,20 @@ async function waitForServer(
     throw new Error(`Server at ${baseUrl} did not become ready within ${timeoutMs}ms`);
 }
 
-function resolveDenoDir(): string | undefined {
-    const explicit = Deno.env.get("DENO_DIR");
-    if (explicit) return explicit;
-    const xdgCache = Deno.env.get("XDG_CACHE_HOME");
-    if (xdgCache) return `${xdgCache}/deno`;
-    const home = Deno.env.get("HOME") ?? Deno.env.get("USERPROFILE");
-    if (home) return `${home}/.cache/deno`;
-    return undefined;
-}
-
-Deno.test("server integration test covers all endpoints, auth, validation, and metrics", async (t) => {
-    const tempCacheHome = await Deno.makeTempDir({ prefix: "yt-cipher-integration-" });
-    const cacheDir = `${tempCacheHome}/yt-cipher/player_cache`;
-    await Deno.mkdir(cacheDir, { recursive: true });
+test("server integration test covers all endpoints, auth, validation, and metrics", async () => {
+    const tempCacheHome = await mkdtemp(join(tmpdir(), "yt-cipher-integration-"));
+    const cacheDir = join(tempCacheHome, "yt-cipher", "player_cache");
+    await mkdir(cacheDir, { recursive: true });
 
     const cacheKey = await sha256Hex(PLAYER_URL);
-    await Deno.writeTextFile(`${cacheDir}/${cacheKey}.js`, SYNTHETIC_PLAYER_SCRIPT);
+    await writeFile(join(cacheDir, `${cacheKey}.js`), SYNTHETIC_PLAYER_SCRIPT, "utf-8");
 
-    const port = getFreePort();
+    const port = await getFreePort();
     const baseUrl = `http://127.0.0.1:${port}`;
     const denoDir = resolveDenoDir();
 
-    const env: Record<string, string> = {
-        ...Deno.env.toObject(),
+    const env: Record<string, string | undefined> = {
+        ...process.env,
         HOST: "127.0.0.1",
         PORT: String(port),
         API_TOKEN,
@@ -120,50 +133,58 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
         env.DENO_DIR = denoDir;
     }
 
-    const command = new Deno.Command(Deno.execPath(), {
-        args: [
+    const stderrChunks: string[] = [];
+    const child = spawn(
+        "deno",
+        [
             "run",
+            "--no-lock",
             "--allow-net",
             "--allow-read",
             "--allow-write",
             "--allow-env",
             "server.ts",
         ],
-        env,
-        stdout: "null",
-        stderr: "piped",
+        {
+            env,
+            stdio: ["ignore", "ignore", "pipe"],
+        },
+    );
+    child.stderr?.on("data", (chunk: Uint8Array) => {
+        stderrChunks.push(new TextDecoder().decode(chunk));
     });
 
-    const child = command.spawn();
-
     try {
-        await waitForServer(baseUrl, child);
+        await waitForServer(baseUrl, child, stderrChunks);
 
-        await t.step("GET / serves homepage HTML without auth", async () => {
+        // GET / serves homepage HTML without auth
+        {
             const res = await fetch(`${baseUrl}/`);
-            assertEquals(res.status, 200);
-            assert(res.headers.get("content-type")?.includes("text/html"), "expected text/html");
+            assert.equal(res.status, 200);
+            assert.ok(res.headers.get("content-type")?.includes("text/html"), "expected text/html");
             const body = await res.text();
-            assert(body.length > 0, "expected non-empty index.html");
-        });
+            assert.ok(body.length > 0, "expected non-empty index.html");
+        }
 
-        await t.step("GET /swagger.yaml serves OpenAPI spec without auth", async () => {
+        // GET /swagger.yaml serves OpenAPI spec without auth
+        {
             const res = await fetch(`${baseUrl}/swagger.yaml`);
-            assertEquals(res.status, 200);
-            assert(res.headers.get("content-type")?.includes("application/yaml"), "expected application/yaml");
+            assert.equal(res.status, 200);
+            assert.ok(res.headers.get("content-type")?.includes("application/yaml"), "expected application/yaml");
             const body = await res.text();
-            assert(body.includes("openapi:"), "expected openapi header in swagger.yaml");
-        });
+            assert.ok(body.includes("openapi:"), "expected openapi header in swagger.yaml");
+        }
 
-        await t.step("rejects missing and invalid API tokens with 401", async () => {
+        // Rejects missing and invalid API tokens with 401
+        {
             const missingRes = await fetch(`${baseUrl}/get_sts`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ player_url: PLAYER_URL }),
             });
-            assertEquals(missingRes.status, 401);
+            assert.equal(missingRes.status, 401);
             const missingBody = await missingRes.json();
-            assertEquals(missingBody.error, "Missing API token");
+            assert.equal(missingBody.error, "Missing API token");
 
             const invalidRes = await fetch(`${baseUrl}/get_sts`, {
                 method: "POST",
@@ -173,12 +194,13 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                 },
                 body: JSON.stringify({ player_url: PLAYER_URL }),
             });
-            assertEquals(invalidRes.status, 401);
+            assert.equal(invalidRes.status, 401);
             const invalidBody = await invalidRes.json();
-            assertEquals(invalidBody.error, "Invalid API token");
-        });
+            assert.equal(invalidBody.error, "Invalid API token");
+        }
 
-        await t.step("returns 404 for unknown endpoints and 400 for invalid payloads", async () => {
+        // Returns 404 for unknown endpoints and 400 for invalid payloads
+        {
             const notFoundRes = await fetch(`${baseUrl}/unknown`, {
                 method: "POST",
                 headers: {
@@ -187,8 +209,8 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                 },
                 body: "{}",
             });
-            assertEquals(notFoundRes.status, 404);
-            assertEquals((await notFoundRes.json()).error, "Not Found");
+            assert.equal(notFoundRes.status, 404);
+            assert.equal((await notFoundRes.json()).error, "Not Found");
 
             const badJsonRes = await fetch(`${baseUrl}/get_sts`, {
                 method: "POST",
@@ -198,8 +220,8 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                 },
                 body: "{not-json",
             });
-            assertEquals(badJsonRes.status, 400);
-            assertEquals((await badJsonRes.json()).error, "Invalid JSON body");
+            assert.equal(badJsonRes.status, 400);
+            assert.equal((await badJsonRes.json()).error, "Invalid JSON body");
 
             const missingFieldRes = await fetch(`${baseUrl}/resolve_url`, {
                 method: "POST",
@@ -209,8 +231,8 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                 },
                 body: JSON.stringify({ player_url: PLAYER_URL }),
             });
-            assertEquals(missingFieldRes.status, 400);
-            assert((await missingFieldRes.json()).error.includes("stream_url"), "expected missing stream_url error");
+            assert.equal(missingFieldRes.status, 400);
+            assert.ok((await missingFieldRes.json()).error.includes("stream_url"), "expected missing stream_url error");
 
             const badPlayerRes = await fetch(`${baseUrl}/get_sts`, {
                 method: "POST",
@@ -220,11 +242,12 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                 },
                 body: JSON.stringify({ player_url: "https://www.youtube.com/not-a-player" }),
             });
-            assertEquals(badPlayerRes.status, 400);
-            assert((await badPlayerRes.json()).error.includes("Player script error"), "expected player script error");
-        });
+            assert.equal(badPlayerRes.status, 400);
+            assert.ok((await badPlayerRes.json()).error.includes("Player script error"), "expected player script error");
+        }
 
-        await t.step("POST /get_sts extracts sts and caches subsequent requests", async () => {
+        // POST /get_sts extracts sts and caches subsequent requests
+        {
             const firstRes = await fetch(`${baseUrl}/get_sts`, {
                 method: "POST",
                 headers: {
@@ -234,9 +257,9 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                 },
                 body: JSON.stringify({ player_url: PLAYER_URL }),
             });
-            assertEquals(firstRes.status, 200);
-            assertEquals(firstRes.headers.get("x-cache-hit"), "false");
-            assertEquals((await firstRes.json()).sts, "20123");
+            assert.equal(firstRes.status, 200);
+            assert.equal(firstRes.headers.get("x-cache-hit"), "false");
+            assert.equal((await firstRes.json()).sts, "20123");
 
             const secondRes = await fetch(`${baseUrl}/get_sts`, {
                 method: "POST",
@@ -247,12 +270,13 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                 },
                 body: JSON.stringify({ player_url: PLAYER_URL }),
             });
-            assertEquals(secondRes.status, 200);
-            assertEquals(secondRes.headers.get("x-cache-hit"), "true");
-            assertEquals((await secondRes.json()).sts, "20123");
-        });
+            assert.equal(secondRes.status, 200);
+            assert.equal(secondRes.headers.get("x-cache-hit"), "true");
+            assert.equal((await secondRes.json()).sts, "20123");
+        }
 
-        await t.step("POST /decrypt_signature preprocesses player in worker pool and solves sig and n", async () => {
+        // POST /decrypt_signature preprocesses player in worker pool and solves sig and n
+        {
             const payload = {
                 player_url: PLAYER_URL,
                 encrypted_signature: "hello_sig",
@@ -268,12 +292,11 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                 },
                 body: JSON.stringify(payload),
             });
-            assertEquals(firstRes.status, 200);
+            assert.equal(firstRes.status, 200);
             const firstBody = await firstRes.json();
-            assertEquals(firstBody.decrypted_signature, "gis_olleh");
-            assertEquals(firstBody.decrypted_n_sig, "solved_321cba");
+            assert.equal(firstBody.decrypted_signature, "gis_olleh");
+            assert.equal(firstBody.decrypted_n_sig, "solved_321cba");
 
-            // Second call should hit the in-memory solver cache cleanly
             const secondRes = await fetch(`${baseUrl}/decrypt_signature`, {
                 method: "POST",
                 headers: {
@@ -282,13 +305,14 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                 },
                 body: JSON.stringify(payload),
             });
-            assertEquals(secondRes.status, 200);
+            assert.equal(secondRes.status, 200);
             const secondBody = await secondRes.json();
-            assertEquals(secondBody.decrypted_signature, "gis_olleh");
-            assertEquals(secondBody.decrypted_n_sig, "solved_321cba");
-        });
+            assert.equal(secondBody.decrypted_signature, "gis_olleh");
+            assert.equal(secondBody.decrypted_n_sig, "solved_321cba");
+        }
 
-        await t.step("POST /resolve_url decrypts signature and n param on stream URL", async () => {
+        // POST /resolve_url decrypts signature and n param on stream URL
+        {
             const res = await fetch(`${baseUrl}/resolve_url`, {
                 method: "POST",
                 headers: {
@@ -301,12 +325,12 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                     encrypted_signature: "my_sig",
                 }),
             });
-            assertEquals(res.status, 200);
+            assert.equal(res.status, 200);
             const { resolved_url } = await res.json();
             const parsed = new URL(resolved_url);
-            assertEquals(parsed.searchParams.get("sig"), "gis_ym");
-            assertEquals(parsed.searchParams.get("n"), "solved_789zyx");
-            assertEquals(parsed.searchParams.get("s"), null);
+            assert.equal(parsed.searchParams.get("sig"), "gis_ym");
+            assert.equal(parsed.searchParams.get("n"), "solved_789zyx");
+            assert.equal(parsed.searchParams.get("s"), null);
 
             const customRes = await fetch(`${baseUrl}/resolve_url`, {
                 method: "POST",
@@ -322,33 +346,34 @@ Deno.test("server integration test covers all endpoints, auth, validation, and m
                     n_param: "override",
                 }),
             });
-            assertEquals(customRes.status, 200);
+            assert.equal(customRes.status, 200);
             const customParsed = new URL((await customRes.json()).resolved_url);
-            assertEquals(customParsed.searchParams.get("lsig"), "motsuc");
-            assertEquals(customParsed.searchParams.get("n"), "solved_edirrevo");
-            assertEquals(customParsed.searchParams.get("s"), null);
-        });
-
-        await t.step("GET /metrics reports recorded requests, responses, and cache sizes", async () => {
-            const res = await fetch(`${baseUrl}/metrics`);
-            assertEquals(res.status, 200);
-            const text = await res.text();
-            assert(text.includes(`http_requests_total{pathname="/decrypt_signature",player_id="${PLAYER_ID}",player_type="IAS"} 2`), "expected decrypt_signature request counter");
-            assert(text.includes(`http_responses_total{pathname="/get_sts",status="200",player_id="${PLAYER_ID}",player_type="IAS"} 2`), "expected get_sts 200 counter");
-            assert(text.includes(`http_requests_by_user_agent_total{user_agent="integration-suite/1.0"} 3`), "expected user agent counter");
-            assert(text.includes(`cache_size{cache_name="player"} 1`), "expected player cache gauge");
-            assert(text.includes(`cache_size{cache_name="preprocessed"} 1`), "expected preprocessed cache gauge");
-            assert(text.includes(`cache_size{cache_name="solver"} 1`), "expected solver cache gauge");
-            assert(text.includes(`cache_size{cache_name="sts"} 1`), "expected sts cache gauge");
-        });
-    } finally {
-        try {
-            child.kill("SIGTERM");
-        } catch {
-            // Process may already have exited.
+            assert.equal(customParsed.searchParams.get("lsig"), "motsuc");
+            assert.equal(customParsed.searchParams.get("n"), "solved_edirrevo");
+            assert.equal(customParsed.searchParams.get("s"), null);
         }
-        await child.stderr.cancel().catch(() => {});
-        await child.status.catch(() => {});
-        await Deno.remove(tempCacheHome, { recursive: true }).catch(() => {});
+
+        // GET /metrics reports recorded requests, responses, and cache sizes
+        {
+            const res = await fetch(`${baseUrl}/metrics`);
+            assert.equal(res.status, 200);
+            const text = await res.text();
+            assert.ok(text.includes(`http_requests_total{pathname="/decrypt_signature",player_id="${PLAYER_ID}",player_type="IAS"} 2`), "expected decrypt_signature request counter");
+            assert.ok(text.includes(`http_responses_total{pathname="/get_sts",status="200",player_id="${PLAYER_ID}",player_type="IAS"} 2`), "expected get_sts 200 counter");
+            assert.ok(text.includes(`http_requests_by_user_agent_total{user_agent="integration-suite/1.0"} 3`), "expected user agent counter");
+            assert.ok(text.includes(`cache_size{cache_name="player"} 1`), "expected player cache gauge");
+            assert.ok(text.includes(`cache_size{cache_name="preprocessed"} 1`), "expected preprocessed cache gauge");
+            assert.ok(text.includes(`cache_size{cache_name="solver"} 1`), "expected solver cache gauge");
+            assert.ok(text.includes(`cache_size{cache_name="sts"} 1`), "expected sts cache gauge");
+        }
+    } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+            const exited = new Promise<void>((resolve) => {
+                child.once("exit", () => resolve());
+            });
+            child.kill("SIGTERM");
+            await exited;
+        }
+        await rm(tempCacheHome, { recursive: true, force: true }).catch(() => {});
     }
 });
