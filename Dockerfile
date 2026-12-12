@@ -12,10 +12,10 @@ RUN git init ejs && \
      git checkout --detach FETCH_HEAD && \
      cd ..
 
-COPY scripts/patch-ejs.ts ./scripts/patch-ejs.ts
-RUN deno run --allow-read --allow-write ./scripts/patch-ejs.ts
-
 RUN rm -rf ./ejs/.git ./ejs/node_modules || true
+
+COPY package.json ./
+RUN deno install
 
 COPY . .
 

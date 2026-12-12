@@ -54,7 +54,7 @@ Windows (PowerShell):
 
 If you have Deno installed, you can run the service directly.
 
-Clone the repository and patch the `ejs` dependency:
+Clone the repository and fetch the `ejs` dependency:
 
 ```bash
 git clone https://github.com/kikkia/yt-cipher.git
@@ -63,7 +63,7 @@ git clone https://github.com/yt-dlp/ejs.git
 cd ejs
 git checkout c47fb1b54215afa4f6a3d557ad65bb724022f6ba
 cd ..
-deno run --allow-read --allow-write ./scripts/patch-ejs.ts
+deno install
 ```
 
 ```bash

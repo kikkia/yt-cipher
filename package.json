@@ -1,0 +1,12 @@
+{
+  "name": "yt-cipher",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "astring": "^1.9.0",
+    "meriyah": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0"
+  }
+}
