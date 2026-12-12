@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { execInPool } from "./workerPool.ts";
 import { getPlayerFilePath } from "./playerCache.ts";
 import { preprocessedCache } from "./preprocessedCache.ts";
@@ -18,7 +19,7 @@ export async function getSolvers(playerScript: PlayerScript): Promise<Solvers | 
 
     let preprocessedPlayer = preprocessedCache.get(playerCacheKey);
     if (!preprocessedPlayer) {
-        const rawPlayer = await Deno.readTextFile(playerCacheKey);
+        const rawPlayer = await readFile(playerCacheKey, "utf-8");
         try {
             preprocessedPlayer = await execInPool(rawPlayer);
         } catch (e) {

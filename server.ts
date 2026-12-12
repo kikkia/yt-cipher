@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import process from "node:process";
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { initializeWorkers } from "./src/workerPool.ts";
 import { initializeCache } from "./src/playerCache.ts";
@@ -10,7 +12,7 @@ import { withValidation } from "./src/validation.ts";
 import { registry } from "./src/metrics.ts";
 import type { ApiRequest, RequestContext } from "./src/types.ts";
 
-const API_TOKEN = Deno.env.get("API_TOKEN");
+const API_TOKEN = process.env.API_TOKEN;
 
 async function baseHandler(req: Request): Promise<Response> {
     const { pathname } = new URL(req.url);
@@ -18,8 +20,8 @@ async function baseHandler(req: Request): Promise<Response> {
     if (req.method === "GET") {
         if (pathname === "/") {
             try {
-                const file = await Deno.readFile("./docs/index.html");
-                return new Response(file, {
+                const file = await readFile("./docs/index.html");
+                return new Response(new Uint8Array(file), {
                     status: 200,
                     headers: { "Content-Type": "text/html" },
                 });
@@ -35,8 +37,8 @@ async function baseHandler(req: Request): Promise<Response> {
         }
         if (pathname === "/swagger.yaml") {
             try {
-                const file = await Deno.readFile("./docs/swagger.yaml");
-                return new Response(file, {
+                const file = await readFile("./docs/swagger.yaml");
+                return new Response(new Uint8Array(file), {
                     status: 200,
                     headers: { "Content-Type": "application/yaml" },
                 });
@@ -89,8 +91,8 @@ async function baseHandler(req: Request): Promise<Response> {
 
 const handler = baseHandler;
 
-const port = Deno.env.get("PORT") || 8001;
-const host = Deno.env.get("HOST") || '0.0.0.0';
+const port = process.env.PORT || 8001;
+const host = process.env.HOST || '0.0.0.0';
 
 await initializeCache();
 initializeWorkers();
