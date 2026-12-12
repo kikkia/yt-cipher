@@ -1,15 +1,86 @@
-name: Docker Image CI
+name: Test and Docker Image CI
 
 on:
   push:
     branches: [ "master" ]
+  pull_request:
+    branches: [ "master" ]
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        runtime: [ deno, bun, node ]
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Fetch pinned ejs dependency
+      run: |
+        EJS_COMMIT=$(grep -m1 '^ARG EJS_COMMIT=' Dockerfile | cut -d= -f2)
+        git init ejs
+        cd ejs
+        git remote add origin https://github.com/yt-dlp/ejs.git
+        git fetch --depth 1 origin "$EJS_COMMIT"
+        git checkout --detach FETCH_HEAD
+
+    - name: Set up Deno
+      if: matrix.runtime == 'deno'
+      uses: denoland/setup-deno@v2
+      with:
+        deno-version: v2.x
+
+    - name: Set up Bun
+      if: matrix.runtime == 'bun'
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: latest
+
+    - name: Set up Node.js
+      if: matrix.runtime == 'node'
+      uses: actions/setup-node@v4
+      with:
+        node-version: "24"
+
+    - name: Run tests on Deno
+      if: matrix.runtime == 'deno'
+      run: |
+        deno install
+        deno check server.ts worker.ts
+        deno test --no-lock --allow-net --allow-read --allow-write --allow-env --allow-run test/
+
+    - name: Run tests on Bun
+      if: matrix.runtime == 'bun'
+      run: |
+        bun install
+        bun test test/metrics_test.ts test/server_integration_test.ts
+
+    - name: Run tests on Node.js
+      if: matrix.runtime == 'node'
+      run: |
+        npm install
+        node --test test/metrics_test.ts test/server_integration_test.ts
+
   build-and-push:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: deno
+            is_default: true
+          - runtime: bun
+            is_default: false
+          - runtime: node
+            is_default: false
 
     steps:
     - name: Checkout repository
@@ -33,12 +104,19 @@ jobs:
       uses: docker/metadata-action@v5
       with:
         images: ghcr.io/${{ github.repository }}
+        tags: |
+          type=ref,event=branch,enable=${{ matrix.is_default }}
+          type=ref,event=branch,suffix=-${{ matrix.runtime }}
+          type=raw,value=${{ matrix.runtime }},enable={{is_default_branch}}
 
-    - name: Build and push Docker image
+    - name: Build and push Docker image (${{ matrix.runtime }})
       uses: docker/build-push-action@v5
       with:
         context: .
+        target: ${{ matrix.runtime }}
         platforms: linux/amd64,linux/arm64
         push: true
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
+        cache-from: type=gha,scope=${{ matrix.runtime }}
+        cache-to: type=gha,mode=max,scope=${{ matrix.runtime }}

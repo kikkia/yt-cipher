@@ -38,6 +38,18 @@ cd yt-cipher
 docker compose up
 ```
 
+Pre-built images are published for each supported runtime (Deno is the default `:master` tag):
+- `ghcr.io/kikkia/yt-cipher:master` / `:deno` (default, compiled Deno binary)
+- `ghcr.io/kikkia/yt-cipher:bun` / `:master-bun` (compiled Bun binary)
+- `ghcr.io/kikkia/yt-cipher:node` / `:master-node` (Node.js 24)
+
+To build a specific runtime locally:
+```bash
+docker build --target deno -t yt-cipher:deno .
+docker build --target bun -t yt-cipher:bun .
+docker build --target node -t yt-cipher:node .
+```
+
 To pull the latest image and restart the stack after updates:
 
 Linux/macOS:
@@ -50,11 +62,9 @@ Windows (PowerShell):
 .\scripts\update-compose.ps1
 ```
 
-### Deno
+### Running Directly (Deno, Bun, or Node.js)
 
-If you have Deno installed, you can run the service directly.
-
-Clone the repository and fetch the `ejs` dependency:
+Clone the repository and fetch the pinned `ejs` dependency:
 
 ```bash
 git clone https://github.com/kikkia/yt-cipher.git
@@ -63,13 +73,26 @@ git clone https://github.com/yt-dlp/ejs.git
 cd ejs
 git checkout c47fb1b54215afa4f6a3d557ad65bb724022f6ba
 cd ..
-deno install
 ```
 
+#### Deno (2.x)
 ```bash
+deno install
 deno run --allow-net --allow-read --allow-write --allow-env server.ts
 ```
-NOTE: If using an `.env` file then also add the `--env` flag
+NOTE: If using an `.env` file then also add the `--env` flag.
+
+#### Bun (1.x)
+```bash
+bun install
+bun run server.ts
+```
+
+#### Node.js (24+, or 22.6+ with `--experimental-strip-types`)
+```bash
+npm install
+node server.ts
+```
 
 ## Authentication
 
@@ -83,7 +106,7 @@ Environment Variables:
 - `MAX_THREADS` - max # of workers that can handle requests. Default is 1 per thread on the machine or 1 if it can't determine that for some reason. 
 - `API_TOKEN` - A required password to access this service
 - `PORT` - Port to run the api on, default: `8001`
-- `HOST` - Sets the hostname for the deno server, default: `0.0.0.0`
+- `HOST` - Sets the hostname for the HTTP server, default: `0.0.0.0`
 - `PREPROCESSED_CACHE_SIZE` - Max size of processed player script cache. Lower to consume less memory. default: `150`
 - `IGNORE_SCRIPT_REGION` - When set to `true`, this flag modifies the caching behavior of player scripts to disregard regional differences. If your yt-cipher needs to decipher for multiple regions, this can help with memory usage and response time. Default is `false`.
 > [!WARNING]
