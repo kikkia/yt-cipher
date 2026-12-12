@@ -1,38 +1,55 @@
+import { availableParallelism } from "node:os";
 import process from "node:process";
-import type { WorkerWithStatus, Task } from "./types.ts";
+import { Worker } from "node:worker_threads";
+import type { Task, WorkerWithStatus } from "./types.ts";
 
-const CONCURRENCY = parseInt(process.env.MAX_THREADS || "", 10) || navigator.hardwareConcurrency || 1;
+type WorkerResponse =
+    | { type: "success"; data: string }
+    | { type: "error"; data: { message: string; stack?: string } };
+
+const CONCURRENCY = parseInt(process.env.MAX_THREADS || "", 10) || availableParallelism() || 1;
 
 const workers: WorkerWithStatus[] = [];
 const taskQueue: Task[] = [];
 
 function dispatch() {
-    const idleWorker = workers.find(w => w.isIdle);
-    if (!idleWorker || taskQueue.length === 0) {
+    const entry = workers.find((w) => w.isIdle);
+    if (!entry || taskQueue.length === 0) {
         return;
     }
 
     const task = taskQueue.shift()!;
-    idleWorker.isIdle = false;
+    entry.isIdle = false;
 
-    const messageHandler = (e: MessageEvent) => {
-        idleWorker.removeEventListener("message", messageHandler);
-        idleWorker.isIdle = true;
-
-        const { type, data } = e.data;
-        if (type === 'success') {
-            task.resolve(data);
-        } else {
-            console.error("Received error from worker:", data);
-            const err = new Error(data.message);
-            err.stack = data.stack;
-            task.reject(err);
-        }
-        dispatch(); // keep checking
+    const cleanup = () => {
+        entry.worker.off("message", messageHandler);
+        entry.worker.off("error", errorHandler);
+        entry.isIdle = true;
     };
 
-    idleWorker.addEventListener("message", messageHandler);
-    idleWorker.postMessage(task.data);
+    const messageHandler = (msg: WorkerResponse) => {
+        cleanup();
+        if (msg.type === "success") {
+            task.resolve(msg.data);
+        } else {
+            console.error("Received error from worker:", msg.data);
+            const err = new Error(msg.data.message);
+            err.stack = msg.data.stack;
+            task.reject(err);
+        }
+        dispatch();
+    };
+
+    const errorHandler = (err: Error) => {
+        cleanup();
+        console.error("Worker thread error:", err);
+        task.reject(err);
+        dispatch();
+    };
+
+    entry.worker.on("message", messageHandler);
+    entry.worker.on("error", errorHandler);
+    entry.worker.postMessage(task.data);
 }
 
 export function execInPool(data: string): Promise<string> {
@@ -43,10 +60,10 @@ export function execInPool(data: string): Promise<string> {
 }
 
 export function initializeWorkers() {
+    const workerUrl = new URL("../worker.ts", import.meta.url);
     for (let i = 0; i < CONCURRENCY; i++) {
-        const worker: WorkerWithStatus = new Worker(new URL("../worker.ts", import.meta.url).href, { type: "module" });
-        worker.isIdle = true;
-        workers.push(worker);
+        const worker = new Worker(workerUrl);
+        workers.push({ worker, isIdle: true });
     }
     console.log(`Initialized ${CONCURRENCY} workers`);
 }

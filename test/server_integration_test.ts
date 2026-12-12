@@ -106,6 +106,34 @@ async function waitForServer(
     throw new Error(`Server at ${baseUrl} did not become ready within ${timeoutMs}ms`);
 }
 
+function getServerCommand(): { command: string; args: string[] } {
+    if ("Deno" in globalThis) {
+        return {
+            command: "deno",
+            args: [
+                "run",
+                "--no-lock",
+                "--allow-net",
+                "--allow-read",
+                "--allow-write",
+                "--allow-env",
+                "server.ts",
+            ],
+        };
+    }
+    if ("Bun" in globalThis) {
+        return {
+            command: process.execPath,
+            args: ["run", "server.ts"],
+        };
+    }
+    const execArgs = process.execArgv.filter((arg) => arg !== "--test");
+    return {
+        command: process.execPath,
+        args: [...execArgs, "server.ts"],
+    };
+}
+
 test("server integration test covers all endpoints, auth, validation, and metrics", async () => {
     const tempCacheHome = await mkdtemp(join(tmpdir(), "yt-cipher-integration-"));
     const cacheDir = join(tempCacheHome, "yt-cipher", "player_cache");
@@ -134,22 +162,11 @@ test("server integration test covers all endpoints, auth, validation, and metric
     }
 
     const stderrChunks: string[] = [];
-    const child = spawn(
-        "deno",
-        [
-            "run",
-            "--no-lock",
-            "--allow-net",
-            "--allow-read",
-            "--allow-write",
-            "--allow-env",
-            "server.ts",
-        ],
-        {
-            env,
-            stdio: ["ignore", "ignore", "pipe"],
-        },
-    );
+    const { command, args } = getServerCommand();
+    const child = spawn(command, args, {
+        env,
+        stdio: ["ignore", "ignore", "pipe"],
+    });
     child.stderr?.on("data", (chunk: Uint8Array) => {
         stderrChunks.push(new TextDecoder().decode(chunk));
     });

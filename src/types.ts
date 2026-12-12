@@ -1,3 +1,4 @@
+import type { Worker } from "node:worker_threads";
 import type { Input as MainInput, Output as MainOutput } from "../ejs/src/yt/solver/main.ts";
 
 export interface Solvers {
@@ -36,8 +37,9 @@ export interface ResolveUrlResponse {
     resolved_url: string;
 }
 
-export interface WorkerWithStatus extends Worker {
-    isIdle?: boolean;
+export interface WorkerWithStatus {
+    worker: Worker;
+    isIdle: boolean;
 }
 
 export interface Task {
