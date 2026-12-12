@@ -31,23 +31,25 @@ USER nonroot
 EXPOSE 8001
 ENTRYPOINT ["/app/server"]
 
-FROM node:24-slim AS node-deps
+FROM node:24-bookworm-slim AS node-builder
 WORKDIR /usr/src/app
 COPY package.json ./
-RUN npm install --omit=dev
+RUN npm install --omit=dev && \
+    mkdir -p /usr/src/app/.cache
 
-FROM node:24-slim AS node
+FROM gcr.io/distroless/cc-debian12 AS node
 WORKDIR /app
 ENV XDG_CACHE_HOME=/app/.cache
-COPY --from=node-deps /usr/src/app/node_modules /app/node_modules
-COPY --from=ejs-src /work/ejs /app/ejs
+COPY --from=node-builder /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-builder /usr/src/app/node_modules /app/node_modules
+COPY --from=ejs-src /work/ejs/src /app/ejs/src
 COPY package.json server.ts worker.ts /app/
 COPY src /app/src
-COPY docs /app/docs
-RUN mkdir -p /app/.cache && chown -R node:node /app/.cache
-USER node
+COPY --chown=nonroot:nonroot docs /app/docs
+COPY --from=node-builder --chown=nonroot:nonroot /usr/src/app/.cache /app/.cache
+USER nonroot
 EXPOSE 8001
-ENTRYPOINT ["node", "server.ts"]
+ENTRYPOINT ["/usr/local/bin/node", "server.ts"]
 
 FROM denoland/deno:latest AS deno-builder
 WORKDIR /usr/src/app
