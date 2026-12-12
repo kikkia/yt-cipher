@@ -1,6 +1,5 @@
-import { crypto } from "https://deno.land/std@0.224.0/crypto/mod.ts";
-import { ensureDir } from "https://deno.land/std@0.224.0/fs/ensure_dir.ts";
-import { join } from "https://deno.land/std@0.224.0/path/mod.ts";
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { cacheSize, playerScriptFetches } from "./metrics.ts";
 import { PlayerScript } from "./player.ts";
 
@@ -78,7 +77,7 @@ export async function getPlayerFilePath(playerScript: PlayerScript): Promise<str
 }
 
 export async function initializeCache() {
-    await ensureDir(CACHE_DIR);
+    await mkdir(CACHE_DIR, { recursive: true });
 
     // Since these accumulate over time just cleanout 14 day unused ones
     let fileCount = 0;

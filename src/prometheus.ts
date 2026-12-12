@@ -1,3 +1,5 @@
+import { clearInterval, setInterval } from "node:timers";
+
 export type Labels = Record<string, string>;
 
 export function escapeHelpString(help: string): string {
@@ -53,7 +55,7 @@ export interface Collector {
 
 export class Registry {
     private collectors = new Map<string, Collector>();
-    private cleanupTimerId: number | undefined;
+    private cleanupTimerId: ReturnType<typeof setInterval> | undefined;
 
     register(collector: Collector): void {
         if (this.collectors.has(collector.name)) {
@@ -84,7 +86,7 @@ export class Registry {
         this.cleanupTimerId = setInterval(() => {
             this.pruneExpired();
         }, intervalMs);
-        Deno.unrefTimer(this.cleanupTimerId);
+        this.cleanupTimerId.unref();
     }
 
     stopCleanupInterval(): void {
