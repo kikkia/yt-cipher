@@ -95,7 +95,7 @@ const port = process.env.PORT || 8001;
 const host = process.env.HOST || '0.0.0.0';
 
 await initializeCache();
-initializeWorkers();
+initializeWorkers(new URL("./worker.ts", import.meta.url));
 
 console.log(`Server listening on http://${host}:${port}`);
 await serveHttp(handler, { port: Number(port), hostname: host });

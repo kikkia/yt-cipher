@@ -59,8 +59,7 @@ export function execInPool(data: string): Promise<string> {
     });
 }
 
-export function initializeWorkers() {
-    const workerUrl = new URL("../worker.ts", import.meta.url);
+export function initializeWorkers(workerUrl: URL = new URL("../worker.ts", import.meta.url)) {
     for (let i = 0; i < CONCURRENCY; i++) {
         const worker = new Worker(workerUrl);
         workers.push({ worker, isIdle: true });

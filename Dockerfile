@@ -1,43 +1,77 @@
-FROM denoland/deno:latest AS builder
-
-WORKDIR /usr/src/app
-
-RUN apt-get update && apt-get install -y git
-
 ARG EJS_COMMIT=c47fb1b54215afa4f6a3d557ad65bb724022f6ba
+
+FROM alpine/git:latest AS ejs-src
+ARG EJS_COMMIT
+WORKDIR /work
 RUN git init ejs && \
-     cd ejs && \
-     git remote add origin https://github.com/yt-dlp/ejs.git && \
-     git fetch --depth 1 origin "$EJS_COMMIT" && \
-     git checkout --detach FETCH_HEAD && \
-     cd ..
+    cd ejs && \
+    git remote add origin https://github.com/yt-dlp/ejs.git && \
+    git fetch --depth 1 origin "$EJS_COMMIT" && \
+    git checkout --detach FETCH_HEAD && \
+    rm -rf .git node_modules
 
-RUN rm -rf ./ejs/.git ./ejs/node_modules || true
+FROM oven/bun:1-debian AS bun-builder
+WORKDIR /usr/src/app
+COPY package.json ./
+RUN bun install --production
+COPY --from=ejs-src /work/ejs ./ejs
+COPY server.ts worker.ts ./
+COPY src ./src
+COPY docs ./docs
+RUN bun build --compile server.ts worker.ts --outfile server && \
+    mkdir -p /usr/src/app/.cache
 
+FROM gcr.io/distroless/cc-debian12 AS bun
+WORKDIR /app
+ENV XDG_CACHE_HOME=/app/.cache
+COPY --from=bun-builder /usr/src/app/server /app/server
+COPY --from=bun-builder --chown=nonroot:nonroot /usr/src/app/.cache /app/.cache
+COPY --from=bun-builder --chown=nonroot:nonroot /usr/src/app/docs /app/docs
+USER nonroot
+EXPOSE 8001
+ENTRYPOINT ["/app/server"]
+
+FROM node:24-slim AS node-deps
+WORKDIR /usr/src/app
+COPY package.json ./
+RUN npm install --omit=dev
+
+FROM node:24-slim AS node
+WORKDIR /app
+ENV XDG_CACHE_HOME=/app/.cache
+COPY --from=node-deps /usr/src/app/node_modules /app/node_modules
+COPY --from=ejs-src /work/ejs /app/ejs
+COPY package.json server.ts worker.ts /app/
+COPY src /app/src
+COPY docs /app/docs
+RUN mkdir -p /app/.cache && chown -R node:node /app/.cache
+USER node
+EXPOSE 8001
+ENTRYPOINT ["node", "server.ts"]
+
+FROM denoland/deno:latest AS deno-builder
+WORKDIR /usr/src/app
 COPY package.json ./
 RUN deno install
-
-COPY . .
-
+COPY --from=ejs-src /work/ejs ./ejs
+COPY server.ts worker.ts ./
+COPY src ./src
+COPY docs ./docs
 RUN deno compile \
     --no-check \
     --output server \
     --allow-net --allow-read --allow-write --allow-env \
     --include worker.ts \
-    server.ts
+    server.ts && \
+    mkdir -p /usr/src/app/.cache
 
-RUN mkdir -p /usr/src/app/player_cache && \
-    chown -R deno:deno /usr/src/app/player_cache
-
-FROM gcr.io/distroless/cc-debian12
-
+# Default final stage remains Deno so `docker build .` preserves existing behavior.
+FROM gcr.io/distroless/cc-debian12 AS deno
 WORKDIR /app
-
-COPY --from=builder /usr/src/app/server /app/server
-
-COPY --from=builder --chown=nonroot:nonroot /usr/src/app/player_cache /app/player_cache
-COPY --from=builder --chown=nonroot:nonroot /usr/src/app/docs /app/docs
-
+ENV XDG_CACHE_HOME=/app/.cache
+COPY --from=deno-builder /usr/src/app/server /app/server
+COPY --from=deno-builder --chown=nonroot:nonroot /usr/src/app/.cache /app/.cache
+COPY --from=deno-builder --chown=nonroot:nonroot /usr/src/app/docs /app/docs
 USER nonroot
 EXPOSE 8001
 ENTRYPOINT ["/app/server"]

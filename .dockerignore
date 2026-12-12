@@ -1,0 +1,17 @@
+.git
+.github
+.vscode
+.agents
+.codex
+node_modules
+ejs
+ejs2
+debugger
+test
+test_solver.ts
+benchmark.ts
+badscript.txt
+deobf.js
+deno.lock
+docker-compose.yml
+scripts
