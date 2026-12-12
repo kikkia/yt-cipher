@@ -1,47 +1,57 @@
-export enum PlayerVariant {
-    IAS = 'IAS',
-    IAS_TCC = 'IAS_TCC',
-    IAS_TCE = 'IAS_TCE',
-    IAS_TCL = 'IAS_TCL',
-    ES5 = 'ES5',
-    ES6 = 'ES6',
-    ES6_TCC = 'ES6_TCC',
-    ES6_TCE = 'ES6_TCE',
-    ES6_TCL = 'ES6_TCL',
-    TV = 'TV',
-    TV_TCC = 'TV_TCC',
-    TV_TCE = 'TV_TCE',
-    TV_TCL = 'TV_TCL',
-    TV_ES6 = 'TV_ES6',
-    TV_ES6_TCC = 'TV_ES6_TCC',
-    TV_ES6_TCE = 'TV_ES6_TCE',
-    TV_ES6_TCL = 'TV_ES6_TCL',
-    PHONE = 'PHONE',
-    PHONE_TCC = 'PHONE_TCC',
-    PHONE_TCE = 'PHONE_TCE',
-    PHONE_TCL = 'PHONE_TCL',
-    PLASMA_ES6 = 'PLASMA_ES6',
-    PLASMA_ES6_TCC = 'PLASMA_ES6_TCC',
-    PLASMA_ES6_TCE = 'PLASMA_ES6_TCE',
-    PLASMA_ES6_TCL = 'PLASMA_ES6_TCL',
-    EMBED = "EMBED",
-    EMBED_TCC = "EMBED_TCC",
-    EMBED_TCE = "EMBED_TCE",
-    EMBED_TCL = "EMBED_TCL",
-    EMBED_ES6 = "EMBED_ES6",
-    EMBED_ES6_TCC = "EMBED_ES6_TCC",
-    EMBED_ES6_TCE = "EMBED_ES6_TCE",
-    EMBED_ES6_TCL = "EMBED_ES6_TCL",
-    HOUSE = "HOUSE",
-    HOUSE_ES6 = "HOUSE_ES6",
-}
+export const PlayerVariant = {
+    IAS: 'IAS',
+    IAS_TCC: 'IAS_TCC',
+    IAS_TCE: 'IAS_TCE',
+    IAS_TCL: 'IAS_TCL',
+    ES5: 'ES5',
+    ES6: 'ES6',
+    ES6_TCC: 'ES6_TCC',
+    ES6_TCE: 'ES6_TCE',
+    ES6_TCL: 'ES6_TCL',
+    TV: 'TV',
+    TV_TCC: 'TV_TCC',
+    TV_TCE: 'TV_TCE',
+    TV_TCL: 'TV_TCL',
+    TV_ES6: 'TV_ES6',
+    TV_ES6_TCC: 'TV_ES6_TCC',
+    TV_ES6_TCE: 'TV_ES6_TCE',
+    TV_ES6_TCL: 'TV_ES6_TCL',
+    PHONE: 'PHONE',
+    PHONE_TCC: 'PHONE_TCC',
+    PHONE_TCE: 'PHONE_TCE',
+    PHONE_TCL: 'PHONE_TCL',
+    PLASMA_ES6: 'PLASMA_ES6',
+    PLASMA_ES6_TCC: 'PLASMA_ES6_TCC',
+    PLASMA_ES6_TCE: 'PLASMA_ES6_TCE',
+    PLASMA_ES6_TCL: 'PLASMA_ES6_TCL',
+    EMBED: "EMBED",
+    EMBED_TCC: "EMBED_TCC",
+    EMBED_TCE: "EMBED_TCE",
+    EMBED_TCL: "EMBED_TCL",
+    EMBED_ES6: "EMBED_ES6",
+    EMBED_ES6_TCC: "EMBED_ES6_TCC",
+    EMBED_ES6_TCE: "EMBED_ES6_TCE",
+    EMBED_ES6_TCL: "EMBED_ES6_TCL",
+    HOUSE: "HOUSE",
+    HOUSE_ES6: "HOUSE_ES6",
+} as const;
+
+export type PlayerVariant = (typeof PlayerVariant)[keyof typeof PlayerVariant];
 
 class VariantDetail {
+    public readonly variant: PlayerVariant;
+    private readonly matchRegex: RegExp;
+    private readonly buildTemplate: (region: string) => string;
+
     constructor(
-        public readonly variant: PlayerVariant,
-        private readonly matchRegex: RegExp,
-        private readonly buildTemplate: (region: string) => string,
-    ) { }
+        variant: PlayerVariant,
+        matchRegex: RegExp,
+        buildTemplate: (region: string) => string,
+    ) {
+        this.variant = variant;
+        this.matchRegex = matchRegex;
+        this.buildTemplate = buildTemplate;
+    }
 
     match(path: string): { region: string | null } | null {
         const result = path.match(this.matchRegex);
@@ -101,14 +111,21 @@ const overridePlayerVariant = process.env.OVERRIDE_PLAYER_VARIANT;
 
 
 export class PlayerScript {
+    public readonly id: string;
+    public readonly variant: PlayerVariant;
+    public readonly region: string | null;
+
     constructor(
-        public readonly id: string,
-        public readonly variant: PlayerVariant,
-        public readonly region: string | null,
+        id: string,
+        variant: PlayerVariant,
+        region: string | null,
     ) {
         if (!/^[a-zA-Z0-9_-]{8}$/.test(id)) {
             throw new Error(`Invalid player ID: ${id}. Must be 8 alphanumeric characters.`);
         }
+        this.id = id;
+        this.variant = variant;
+        this.region = region;
     }
 
     static fromUrl(url: string): PlayerScript {

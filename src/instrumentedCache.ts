@@ -54,8 +54,11 @@ export class LruCache<K, V> {
 }
 
 export class InstrumentedLRU<T> extends LruCache<string, T> {
-    constructor(private cacheName: string, maxSize: number) {
+    private readonly cacheName: string;
+
+    constructor(cacheName: string, maxSize: number) {
         super(maxSize);
+        this.cacheName = cacheName;
     }
 
     override set(key: string, value: T): this {
