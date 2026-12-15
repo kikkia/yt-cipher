@@ -1,11 +1,13 @@
-ARG EJS_COMMIT=c47fb1b54215afa4f6a3d557ad65bb724022f6ba
+ARG EJS_REPO=https://github.com/kikkia/ejs.git
+ARG EJS_COMMIT=5c66ee48f345b8b47d6ecb26c578e38386fed27f
 
 FROM alpine/git:latest AS ejs-src
+ARG EJS_REPO
 ARG EJS_COMMIT
 WORKDIR /work
 RUN git init ejs && \
     cd ejs && \
-    git remote add origin https://github.com/yt-dlp/ejs.git && \
+    git remote add origin "$EJS_REPO" && \
     git fetch --depth 1 origin "$EJS_COMMIT" && \
     git checkout --detach FETCH_HEAD && \
     rm -rf .git node_modules

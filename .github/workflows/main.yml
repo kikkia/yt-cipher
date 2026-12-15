@@ -20,10 +20,11 @@ jobs:
 
     - name: Fetch pinned ejs dependency
       run: |
+        EJS_REPO=$(grep -m1 '^ARG EJS_REPO=' Dockerfile | cut -d= -f2)
         EJS_COMMIT=$(grep -m1 '^ARG EJS_COMMIT=' Dockerfile | cut -d= -f2)
         git init ejs
         cd ejs
-        git remote add origin https://github.com/yt-dlp/ejs.git
+        git remote add origin "$EJS_REPO"
         git fetch --depth 1 origin "$EJS_COMMIT"
         git checkout --detach FETCH_HEAD
 
@@ -56,13 +57,13 @@ jobs:
       if: matrix.runtime == 'bun'
       run: |
         bun install
-        bun test test/metrics_test.ts test/server_integration_test.ts
+        bun test test/metrics_test.ts test/server_integration_test.ts test/solver_test.ts
 
     - name: Run tests on Node.js
       if: matrix.runtime == 'node'
       run: |
         npm install
-        node --test test/metrics_test.ts test/server_integration_test.ts
+        node --test test/metrics_test.ts test/server_integration_test.ts test/solver_test.ts
 
   build-and-push:
     needs: test

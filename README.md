@@ -69,9 +69,9 @@ Clone the repository and fetch the pinned `ejs` dependency:
 ```bash
 git clone https://github.com/kikkia/yt-cipher.git
 cd yt-cipher
-git clone https://github.com/yt-dlp/ejs.git
+git clone https://github.com/kikkia/ejs.git
 cd ejs
-git checkout c47fb1b54215afa4f6a3d557ad65bb724022f6ba
+git checkout 5c66ee48f345b8b47d6ecb26c578e38386fed27f
 cd ..
 ```
 
