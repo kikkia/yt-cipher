@@ -36,7 +36,7 @@ paths:
                     type: string
   /get_sts:
     post:
-      summary: Gets a Short-Term Secret (STS)
+      summary: Gets the signature timestamp (STS)
       requestBody:
         required: true
         content:
